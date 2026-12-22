@@ -17,6 +17,8 @@ data class CommentListData(
 )
 
 data class CommentData(
+    @SerializedName("commentId")
+    val commentId: Long = 0,
     @SerializedName("user")
     val user: ProfileData = ProfileData(),
     @SerializedName("content")
@@ -24,5 +26,18 @@ data class CommentData(
     @SerializedName("likedCount")
     val likedCount: Int = 0,
     @SerializedName("time")
-    val time: Long = 0
+    val time: Long = 0,
+    @SerializedName("beReplied")
+    val beReplied: List<RepliedCommentData> = emptyList(),
+    @SerializedName("replyCount")
+    val replyCount: Int = 0,
+    @SerializedName("liked")
+    val liked: Boolean = false
+)
+
+data class RepliedCommentData(
+    @SerializedName("user")
+    val user: ProfileData = ProfileData(),
+    @SerializedName("content")
+    val content: String = ""
 )

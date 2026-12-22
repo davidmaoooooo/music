@@ -18,14 +18,12 @@ object HttpClient {
 
     val okHttpClient: OkHttpClient by lazy {
         val builder = OkHttpClient.Builder()
-            .connectTimeout(125, TimeUnit.SECONDS)
-            .readTimeout(125, TimeUnit.SECONDS)
-            .writeTimeout(125, TimeUnit.SECONDS)
-            // 忽略host验证
-            .hostnameVerifier { hostname, session -> true }
-            .cache(Cache(File(FilePath.httpCache), 2L * 1024L * 1024L * 1024L))
-            .addInterceptor(NeteaseDirectInterceptor())
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .cache(Cache(File(FilePath.httpCache), 32L * 1024L * 1024L))
             .addInterceptor(HeaderInterceptor())
+            .addInterceptor(NeteaseDirectInterceptor())
             .addInterceptor(ServerTime)
         if (CommonApp.test) {
             builder.addInterceptor(

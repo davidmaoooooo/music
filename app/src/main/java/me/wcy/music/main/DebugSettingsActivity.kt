@@ -11,6 +11,8 @@ import dagger.hilt.android.AndroidEntryPoint
 import me.wcy.music.R
 import me.wcy.music.common.BaseMusicActivity
 import me.wcy.music.consts.PreferenceName
+import me.wcy.music.source.ThirdPartySourceDebugLogger
+import me.wcy.music.source.ThirdPartySourceRuntime
 import me.wcy.music.storage.preference.ConfigPreferences
 import me.wcy.router.annotation.Route
 import top.wangchenyan.common.R as CommonR
@@ -35,34 +37,11 @@ class DebugSettingsActivity : BaseMusicActivity() {
             preferenceManager.sharedPreferencesName = PreferenceName.CONFIG
             addPreferencesFromResource(R.xml.preference_debug_setting)
             alignPreferencesLeft(preferenceScreen)
-            sanitizeExclusiveSwitches()
+            sanitizeSourceSwitches()
             bindEditText(
                 getString(R.string.setting_key_api_domain),
                 ConfigPreferences.apiDomain,
                 "修改后建议重启应用"
-            )
-            bindEditText(
-                getString(R.string.setting_key_listen_together_worker_url),
-                ConfigPreferences.sanitizeListenTogetherWorkerUrl(
-                    ConfigPreferences.listenTogetherWorkerUrl
-                ),
-                "留空则使用默认服务器，填写则使用自定义地址"
-            )
-            bindSwitch(
-                getString(R.string.setting_key_listen_together_enabled),
-                ConfigPreferences.listenTogetherEnabled,
-                "播放页和侧边栏会显示一起听入口"
-            ) { enabled ->
-                if (!enabled) {
-                    me.wcy.music.listen.ListenTogetherManager.leave(notifyPeer = true)
-                    ConfigPreferences.listenTogetherDebugLog = false
-                }
-                scheduleSwitchStateRefresh()
-            }
-            bindSwitch(
-                getString(R.string.setting_key_listen_together_debug_log),
-                ConfigPreferences.listenTogetherDebugLog,
-                "会在 Download 目录写入一起听调试日志"
             )
             bindSwitch(
                 getString(R.string.setting_key_third_party_source_enabled),
@@ -70,10 +49,10 @@ class DebugSettingsActivity : BaseMusicActivity() {
                 "兼容落雪音乐音源"
             ) { enabled ->
                 if (!enabled) {
-                    me.wcy.music.source.ThirdPartySourceRuntime.clear()
+                    ThirdPartySourceRuntime.clear()
                     ConfigPreferences.thirdPartySourceDebugLog = false
                 }
-                scheduleSwitchStateRefresh()
+                mainHandler.post { updateSwitchStates() }
             }
             bindSwitch(
                 getString(R.string.setting_key_third_party_source_debug_log),
@@ -81,7 +60,7 @@ class DebugSettingsActivity : BaseMusicActivity() {
                 "会在 Download 目录写入音源调试日志"
             ) { enabled ->
                 if (!enabled) {
-                    me.wcy.music.source.ThirdPartySourceDebugLogger.reset()
+                    ThirdPartySourceDebugLogger.reset()
                 }
             }
             bindEditText(
@@ -110,24 +89,12 @@ class DebugSettingsActivity : BaseMusicActivity() {
 
         private fun bindEditText(key: String, value: String, extraSummary: String = "") {
             val preference = findPreference<EditTextPreference>(key) ?: return
-            val isListenTogetherWorkerUrl =
-                key == getString(R.string.setting_key_listen_together_worker_url)
             preference.text = value
             preference.summary = buildSummary(value, extraSummary)
             preference.setOnPreferenceChangeListener { pref, newValue ->
-                val input = newValue?.toString().orEmpty()
-                val text = if (isListenTogetherWorkerUrl) {
-                    ConfigPreferences.sanitizeListenTogetherWorkerUrl(input)
-                } else {
-                    input
-                }
+                val text = newValue?.toString().orEmpty()
                 pref.summary = buildSummary(text, extraSummary)
-                if (text != input) {
-                    preference.text = text
-                    false
-                } else {
-                    true
-                }
+                true
             }
         }
 
@@ -157,72 +124,23 @@ class DebugSettingsActivity : BaseMusicActivity() {
             return if (value) enabledSummary else "已关闭"
         }
 
-        private fun scheduleSwitchStateRefresh() {
-            mainHandler.post {
-                sanitizeExclusiveSwitches()
-                updateSwitchStates()
-            }
-        }
-
-        private fun sanitizeExclusiveSwitches() {
-            if (ConfigPreferences.listenTogetherEnabled && ConfigPreferences.thirdPartySourceEnabled) {
-                ConfigPreferences.thirdPartySourceEnabled = false
-                ConfigPreferences.thirdPartySourceDebugLog = false
-                me.wcy.music.source.ThirdPartySourceRuntime.clear()
-            }
-            if (!ConfigPreferences.listenTogetherEnabled && ConfigPreferences.listenTogetherDebugLog) {
-                ConfigPreferences.listenTogetherDebugLog = false
-            }
+        private fun sanitizeSourceSwitches() {
             if (!ConfigPreferences.thirdPartySourceEnabled && ConfigPreferences.thirdPartySourceDebugLog) {
                 ConfigPreferences.thirdPartySourceDebugLog = false
-                me.wcy.music.source.ThirdPartySourceDebugLogger.reset()
+                ThirdPartySourceDebugLogger.reset()
             }
         }
 
         private fun updateSwitchStates() {
-            val listenSwitch = findPreference<SwitchPreferenceCompat>(
-                getString(R.string.setting_key_listen_together_enabled)
-            )
-            val listenDebugSwitch = findPreference<SwitchPreferenceCompat>(
-                getString(R.string.setting_key_listen_together_debug_log)
-            )
             val sourceSwitch = findPreference<SwitchPreferenceCompat>(
                 getString(R.string.setting_key_third_party_source_enabled)
             )
             val sourceDebugSwitch = findPreference<SwitchPreferenceCompat>(
                 getString(R.string.setting_key_third_party_source_debug_log)
             )
-
-            val listenEnabled = ConfigPreferences.listenTogetherEnabled
             val sourceEnabled = ConfigPreferences.thirdPartySourceEnabled
-
-            listenSwitch?.isChecked = listenEnabled
-            listenSwitch?.isEnabled = !sourceEnabled
-            listenSwitch?.summary = when {
-                sourceEnabled -> "请先关闭第三方音源"
-                listenEnabled -> "播放页和侧边栏会显示一起听入口"
-                else -> "已关闭"
-            }
-
             sourceSwitch?.isChecked = sourceEnabled
-            sourceSwitch?.isEnabled = !listenEnabled
-            sourceSwitch?.summary = when {
-                listenEnabled -> "请先关闭一起听功能"
-                sourceEnabled -> "兼容落雪音乐音源"
-                else -> "已关闭"
-            }
-
-            listenDebugSwitch?.isChecked = ConfigPreferences.listenTogetherDebugLog
-            listenDebugSwitch?.isEnabled = listenEnabled
-            listenDebugSwitch?.summary = if (listenEnabled) {
-                buildSwitchSummary(
-                    ConfigPreferences.listenTogetherDebugLog,
-                    "会在 Download 目录写入一起听调试日志"
-                )
-            } else {
-                "请先开启一起听功能"
-            }
-
+            sourceSwitch?.summary = if (sourceEnabled) "兼容落雪音乐音源" else "已关闭"
             sourceDebugSwitch?.isChecked = ConfigPreferences.thirdPartySourceDebugLog
             sourceDebugSwitch?.isEnabled = sourceEnabled
             sourceDebugSwitch?.summary = if (sourceEnabled) {

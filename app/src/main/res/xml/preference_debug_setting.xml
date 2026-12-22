@@ -7,24 +7,6 @@
             android:selectAllOnFocus="false"
             android:title="API 地址" />
 
-        <EditTextPreference
-            android:key="@string/setting_key_listen_together_worker_url"
-            android:selectAllOnFocus="false"
-            android:summary="留空则使用默认服务器，填写则使用自定义地址"
-            android:title="一起听服务器地址" />
-
-        <SwitchPreferenceCompat
-            android:defaultValue="false"
-            android:key="@string/setting_key_listen_together_enabled"
-            android:summary="默认关闭；开启后才显示入口并启用一起听相关功能"
-            android:title="一起听功能开关" />
-
-        <SwitchPreferenceCompat
-            android:defaultValue="false"
-            android:key="@string/setting_key_listen_together_debug_log"
-            android:summary="开启后会把一起听收发指令和重连过程写入 Download 目录，平时建议关闭"
-            android:title="一起听 Debug 抓取" />
-
         <SwitchPreferenceCompat
             android:defaultValue="false"
             android:key="@string/setting_key_third_party_source_enabled"

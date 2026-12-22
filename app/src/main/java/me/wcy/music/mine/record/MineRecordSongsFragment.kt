@@ -97,7 +97,7 @@ class MineRecordSongsFragment : BaseMusicFragment() {
                         MineApi.get().getUserRecord(uid, 1).weekData.map { it.song }
                     }
                     else -> MineApi.get().getRecentSongs(100).data.list.map { it.song }
-                }.filter { it.id > 0 }.distinctBy { it.id }
+                }.filter { it.id > 0 }.distinctBy { it.id }.take(100)
             }.getOrElse {
                 toast(it.message ?: "加载失败")
                 emptyList()

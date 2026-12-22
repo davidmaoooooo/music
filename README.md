@@ -1,21 +1,21 @@
 # 音乐 Music
 
-这是一个基于波尼音乐改造的可共享播放器操作的 Android 音乐播放器。
+这是一个基于波尼音乐改造的 Android 音乐播放器，支持本地音乐与网易云在线音乐。
 
 ## 功能
 
 - 支持本地音乐播放等基础音乐功能。
-- 支持创建/加入一起听房间，两台设备输入同一个房间号即可同步听歌。
-- 房主和客人都可以切歌、播放、暂停、拖动进度条、切换歌单，操作会同步到对方设备。
-- 一起听模块按需启用：只有进入房间才启动 WebSocket、前台服务和保活逻辑，退出房间后立即释放。
-- 支持断线重连、服务器状态回放、房间短期保留和 Debug 日志抓取开关。
-- 一起听服务端基于 Cloudflare Workers + Durable Objects，代码位于 `cloudflare/listen-together-worker.js`。若担心数据安全，可自行部署并指定服务器地址。
+- 支持网易云账号登录（扫码 / 手机号验证码 / Cookie / 官方网页登录兜底）。
+- 支持「最近播放」「听歌排行」与官方账号同步（eapi + os=osx 通道上报）。
+- 支持第三方音源脚本播放（兼容落雪音乐音源），脚本播放链路保持不变。
+- 支持心动模式、歌词、歌单、评论、搜索、排行等在线功能。
+- 支持边播边缓存，按 LRU 自动清理，减少重复下载与后台耗电。
 
 ## 致谢
 
 - 感谢 [波尼音乐 / PonyMusic](https://github.com/wangchenyan/ponymusic) 提供优秀的开源播放器基础，本项目是在其基础上继续学习和改造。
 - 感谢 [NeteaseCloudMusicApi](https://github.com/Binaryify/NeteaseCloudMusicApi) 及相关社区项目提供 API 能力。
-- 感谢 Android、Media3、ExoPlayer、Cloudflare Workers 等开源生态。
+- 感谢 Android、Media3、ExoPlayer 等开源生态。
 - 感谢 ChatGPT。
 
 ## 开源协议

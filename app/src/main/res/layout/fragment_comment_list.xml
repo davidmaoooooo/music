@@ -26,6 +26,16 @@
             tools:itemCount="8"
             tools:listitem="@layout/item_comment" />
 
+        <TextView
+            android:id="@+id/tvFooter"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:paddingVertical="12dp"
+            android:textColor="@color/common_text_h2_color"
+            android:textSize="12dp"
+            android:visibility="gone" />
+
         <me.wcy.music.widget.PlayBar
             android:layout_width="match_parent"
             android:layout_height="wrap_content" />

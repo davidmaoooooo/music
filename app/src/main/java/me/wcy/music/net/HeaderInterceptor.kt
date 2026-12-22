@@ -4,7 +4,6 @@ import android.util.Log
 import com.blankj.utilcode.util.GsonUtils
 import com.google.gson.JsonObject
 import top.wangchenyan.common.CommonApp
-import me.wcy.music.listen.ListenTogetherManager
 import me.wcy.music.account.service.UserServiceModule.Companion.userService
 import me.wcy.music.net.NetUtils.toJsonBody
 import me.wcy.music.storage.preference.ConfigPreferences
@@ -21,8 +20,7 @@ import okio.IOException
 class HeaderInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        val cookie = ListenTogetherManager.getTemporaryOwnerCookie(request.url)
-            ?: selectCookie(request)
+        val cookie = selectCookie(request)
         if (cookie.isNotEmpty() && request.url.host.endsWith("music.163.com")) {
             return chain.proceed(
                 request.newBuilder()
@@ -75,7 +73,8 @@ class HeaderInterceptor : Interceptor {
         val loginCookie = CommonApp.app.userService().getCookie()
         if (
             request.url.host.endsWith("music.163.com") &&
-            request.url.encodedPath.contains("/song/enhance/player/url")
+            (request.url.encodedPath.contains("/song/url") ||
+                request.url.encodedPath.contains("/song/enhance/player/url"))
         ) {
             return ConfigPreferences.songRequestCookie.ifEmpty { loginCookie }
         }

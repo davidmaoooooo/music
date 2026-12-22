@@ -9,6 +9,8 @@ import java.io.File
 object FilePath {
     val httpCache: String
         get() = "http".assembleExternalCachePath()
+    val songCache: String
+        get() = "songs".assembleExternalCachePath()
     val logRootDir: String
         get() = "log".assembleExternalFilePath()
     val lrcDir: String

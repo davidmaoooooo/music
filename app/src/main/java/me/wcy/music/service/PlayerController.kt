@@ -28,9 +28,6 @@ interface PlayerController {
     fun replaceAll(songList: List<MediaItem>, song: MediaItem, playWhenReady: Boolean)
 
     @MainThread
-    fun replaceAllFromRemote(songList: List<MediaItem>, song: MediaItem, playWhenReady: Boolean)
-
-    @MainThread
     fun startHeartMode(seedSong: MediaItem, playlistId: Long)
 
     @MainThread

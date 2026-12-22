@@ -3,6 +3,7 @@ package me.wcy.music.net
 import com.blankj.utilcode.util.GsonUtils
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import me.wcy.music.account.AccountPreference
 import okhttp3.FormBody
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -12,10 +13,15 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import java.net.URLEncoder
 
 /**
- * Runs the small NeteaseCloudMusicApi compatibility layer inside the app.
+ * 在 App 内完成网易云协议适配。
  *
- * Retrofit keeps calling public NCMApi-style paths such as song/url/v1, while this interceptor
- * rewrites them to the direct music.163.com /api endpoints that we already verified locally.
+ * Retrofit 仍调用 NCMApi 风格的路径（song/url/v1、login/qr/check 等），
+ * 这里按通道改写成官方直连接口：
+ * - 普通读接口：明文 /api 表单
+ * - 登录 / 记录读取：weapi
+ * - 扫码登录：eapi + PC 客户端身份（interfacepc）
+ * - 听歌上报：eapi + os=osx 身份（clientlog）
+ * - 播放取链：eapi（interface3）
  */
 class NeteaseDirectInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -27,34 +33,190 @@ class NeteaseDirectInterceptor : Interceptor {
 
         val path = url.encodedPath.trim('/')
         val query = url.queryMap()
+        val baseCookie = request.header("Cookie").orEmpty()
 
         if (path == "login/qr/create") {
             return syntheticJsonResponse(request, createQrCodeJson(query.required("key")))
         }
-
         if (path == "playlist/track/all") {
             return requestPlaylistTrackAll(chain, request, query)
         }
 
         val direct = mapDirectRequest(path, query) ?: return chain.proceed(request)
-        val mappedRequest = request.newBuilder()
-            .url(
-                url.newBuilder()
-                    .host(direct.host)
-                    .encodedPath(direct.path)
-                    .query(null)
-                    .build()
-            )
-            .post(direct.data.toFormBody())
-            .build()
+        val response = when (direct.crypto) {
+            CryptoMode.NONE -> proceedPlain(chain, request, direct, baseCookie)
+            CryptoMode.WEAPI -> proceedWeapi(chain, request, direct, baseCookie)
+            CryptoMode.EAPI_PC -> proceedEapiPc(chain, request, direct, baseCookie)
+            CryptoMode.EAPI_OSX -> proceedEapiOsx(chain, request, direct, baseCookie)
+            CryptoMode.EAPI_SONG_URL -> proceedEapiSongUrl(chain, request, direct, baseCookie)
+        }
 
-        val response = chain.proceed(mappedRequest)
+        if (path != "login/qr/check" && path != "login/cellphone") {
+            persistRotatedCookie(baseCookie, response)
+        }
+
         return when (path) {
             "login/qr/key" -> response.wrapBodyAsData()
-            "login/status" -> response.wrapBodyAsData()
+            "login/status", "user/account" -> response.wrapBodyAsData()
             "login/qr/check", "login/cellphone" -> response.injectSetCookieToJson()
             else -> response
         }
+    }
+
+    private fun proceedPlain(
+        chain: Interceptor.Chain,
+        original: Request,
+        direct: DirectRequest,
+        baseCookie: String
+    ): Response {
+        val mappedUrl = original.url.newBuilder()
+            .scheme("https")
+            .host(direct.host)
+            .encodedPath(direct.path)
+            .query(null)
+            .build()
+        val builder = original.newBuilder()
+            .url(mappedUrl)
+            .post(direct.data.toFormBody())
+            .header("User-Agent", NeteaseHeaders.userAgent)
+            .header("Referer", "https://music.163.com")
+            .header("Origin", "https://music.163.com")
+        if (baseCookie.isNotEmpty()) {
+            builder.header("Cookie", baseCookie)
+        } else {
+            builder.removeHeader("Cookie")
+        }
+        return chain.proceed(builder.build())
+    }
+
+    private fun proceedWeapi(
+        chain: Interceptor.Chain,
+        original: Request,
+        direct: DirectRequest,
+        baseCookie: String
+    ): Response {
+        val cookie = NeteaseDeviceIdentity.webCookie(baseCookie)
+        val cookieMap = NeteaseDeviceIdentity.parseCookie(baseCookie)
+        val data = LinkedHashMap<String, Any?>()
+        data.putAll(direct.data)
+        data["csrf_token"] = cookieMap["__csrf"].orEmpty()
+        val encrypted = NeteaseCrypto.weapi(data)
+
+        val mappedUrl = original.url.newBuilder()
+            .scheme("https")
+            .host(MUSIC_HOST)
+            .encodedPath("/weapi/" + direct.path.removePrefix("/api/"))
+            .query(null)
+            .build()
+        val body = FormBody.Builder()
+            .add("params", encrypted.getValue("params"))
+            .add("encSecKey", encrypted.getValue("encSecKey"))
+            .build()
+        val builder = original.newBuilder()
+            .url(mappedUrl)
+            .post(body)
+            .header("User-Agent", WEB_UA)
+            .header("Referer", "https://music.163.com/")
+            .header("Origin", "https://music.163.com")
+        if (cookie.isNotEmpty()) {
+            builder.header("Cookie", cookie)
+        } else {
+            builder.removeHeader("Cookie")
+        }
+        return chain.proceed(builder.build())
+    }
+
+    private fun proceedEapiPc(
+        chain: Interceptor.Chain,
+        original: Request,
+        direct: DirectRequest,
+        baseCookie: String
+    ): Response {
+        val cookieMap = NeteaseDeviceIdentity.parseCookie(baseCookie)
+        val csrf = cookieMap["__csrf"].orEmpty()
+        val header = NeteaseDeviceIdentity.pcQrHeader(csrf, cookieMap)
+        val data = LinkedHashMap<String, Any?>()
+        data.putAll(direct.data)
+        data["e_r"] = false
+        data["header"] = header
+        val params = NeteaseCrypto.eapi(direct.path, data)
+        val mappedUrl = original.url.newBuilder()
+            .scheme("https")
+            .host(direct.host)
+            .encodedPath("/eapi/" + direct.path.removePrefix("/api/"))
+            .query(null)
+            .build()
+        val request = original.newBuilder()
+            .url(mappedUrl)
+            .post(FormBody.Builder().add("params", params).build())
+            .header("User-Agent", PC_CLIENT_UA)
+            .header("Cookie", NeteaseDeviceIdentity.cookieHeader(header))
+            .removeHeader("Referer")
+            .removeHeader("Origin")
+            .build()
+        return chain.proceed(request)
+    }
+
+    private fun proceedEapiOsx(
+        chain: Interceptor.Chain,
+        original: Request,
+        direct: DirectRequest,
+        baseCookie: String
+    ): Response {
+        val cookieMap = NeteaseDeviceIdentity.parseCookie(baseCookie)
+        val csrf = cookieMap["__csrf"].orEmpty()
+        val header = NeteaseDeviceIdentity.osxHeader(csrf, cookieMap)
+        val data = LinkedHashMap<String, Any?>()
+        data.putAll(direct.data)
+        data["e_r"] = false
+        data["header"] = header
+        val params = NeteaseCrypto.eapi(direct.path, data)
+        val mappedUrl = original.url.newBuilder()
+            .scheme("https")
+            .host(direct.host)
+            .encodedPath("/eapi/" + direct.path.removePrefix("/api/"))
+            .query(null)
+            .build()
+        val request = original.newBuilder()
+            .url(mappedUrl)
+            .post(FormBody.Builder().add("params", params).build())
+            .header("User-Agent", OSX_UA)
+            .header("Cookie", NeteaseDeviceIdentity.cookieHeader(header))
+            .removeHeader("Referer")
+            .removeHeader("Origin")
+            .build()
+        return chain.proceed(request)
+    }
+
+    private fun proceedEapiSongUrl(
+        chain: Interceptor.Chain,
+        original: Request,
+        direct: DirectRequest,
+        baseCookie: String
+    ): Response {
+        val data = LinkedHashMap<String, Any?>()
+        data.putAll(direct.data)
+        data["e_r"] = false
+        data["header"] = NeteaseDeviceIdentity.songUrlHeader()
+        val params = NeteaseCrypto.eapi(direct.path, data)
+        val mappedUrl = original.url.newBuilder()
+            .scheme("https")
+            .host(INTERFACE3_HOST)
+            .encodedPath("/eapi/" + direct.path.removePrefix("/api/"))
+            .query(null)
+            .build()
+        val builder = original.newBuilder()
+            .url(mappedUrl)
+            .post(FormBody.Builder().add("params", params).build())
+            .header("User-Agent", WEB_UA)
+            .header("Referer", "https://music.163.com/")
+            .header("Origin", "https://music.163.com")
+        if (baseCookie.isNotEmpty()) {
+            builder.header("Cookie", baseCookie)
+        } else {
+            builder.removeHeader("Cookie")
+        }
+        return chain.proceed(builder.build())
     }
 
     private fun requestPlaylistTrackAll(
@@ -80,14 +242,16 @@ class NeteaseDirectInterceptor : Interceptor {
         val detailBody = detailResponse.body?.string().orEmpty()
         detailResponse.close()
 
-        val ids = JsonParser.parseString(detailBody)
-            .asJsonObject
-            .getAsJsonObject("playlist")
-            ?.getAsJsonArray("trackIds")
-            ?.drop(offset)
-            ?.take(limit)
-            ?.mapNotNull { it.asJsonObject.get("id")?.asLong }
-            .orEmpty()
+        val ids = runCatching {
+            JsonParser.parseString(detailBody)
+                .asJsonObject
+                .getAsJsonObject("playlist")
+                ?.getAsJsonArray("trackIds")
+                ?.drop(offset)
+                ?.take(limit)
+                ?.mapNotNull { it.asJsonObject.get("id")?.asLong }
+                .orEmpty()
+        }.getOrDefault(emptyList())
         val c = ids.joinToString(prefix = "[", postfix = "]") { """{"id":$it}""" }
 
         val songRequest = originalRequest.newBuilder()
@@ -99,14 +263,20 @@ class NeteaseDirectInterceptor : Interceptor {
 
     private fun mapDirectRequest(path: String, query: Map<String, String>): DirectRequest? {
         return when (path) {
-            "login/qr/key" -> DirectRequest("/api/login/qrcode/unikey", mapOf("type" to "3"))
+            "login/qr/key" -> DirectRequest(
+                "/api/login/qrcode/unikey",
+                mapOf("type" to 3),
+                host = INTERFACE_PC_HOST,
+                crypto = CryptoMode.EAPI_PC
+            )
             "captcha/sent" -> DirectRequest(
                 "/api/sms/captcha/sent",
                 mapOf(
                     "ctcode" to (query["ctcode"] ?: "86"),
                     "secrete" to "music_middleuser_pclogin",
                     "cellphone" to query.required("phone")
-                )
+                ),
+                crypto = CryptoMode.WEAPI
             )
             "login/cellphone" -> DirectRequest(
                 "/api/w/login/cellphone",
@@ -116,25 +286,41 @@ class NeteaseDirectInterceptor : Interceptor {
                     "phone" to query.required("phone"),
                     "countrycode" to (query["countrycode"] ?: "86"),
                     "captcha" to query.required("captcha"),
-                    "remember" to "true"
-                )
+                    "remember" to "true",
+                    "secureCaptcha" to (query["sca"] ?: "")
+                ),
+                crypto = CryptoMode.WEAPI
             )
             "login/qr/check" -> DirectRequest(
                 "/api/login/qrcode/client/login",
-                mapOf("key" to query.required("key"), "type" to "3")
+                mapOf("key" to query.required("key"), "type" to 3),
+                host = INTERFACE_PC_HOST,
+                crypto = CryptoMode.EAPI_PC
             )
-            "login/status", "user/account" -> DirectRequest("/api/nuser/account/get")
+            "login/status", "user/account" -> DirectRequest(
+                "/api/w/nuser/account/get",
+                emptyMap(),
+                crypto = CryptoMode.WEAPI
+            )
             "recommend/songs" -> DirectRequest("/api/v3/discovery/recommend/songs")
             "recommend/resource" -> DirectRequest("/api/v1/discovery/recommend/resource")
-            "song/url/v1" -> DirectRequest(
-                "/api/song/enhance/player/url/v1",
-                mapOf(
+            "song/url/v1" -> {
+                val level = query["level"] ?: "standard"
+                val data = linkedMapOf<String, Any?>(
                     "ids" to "[${query.required("id")}]",
-                    "level" to (query["level"] ?: "standard"),
-                    "encodeType" to "flac"
-                ),
-                API_HOST
-            )
+                    "level" to level,
+                    "encodeType" to if (level == "dolby") "mp4" else "flac"
+                )
+                if (level == "sky") {
+                    data["immerseType"] = "c51"
+                }
+                DirectRequest(
+                    "/api/song/enhance/player/url/v1",
+                    data,
+                    host = INTERFACE3_HOST,
+                    crypto = CryptoMode.EAPI_SONG_URL
+                )
+            }
             "lyric" -> DirectRequest(
                 "/api/song/lyric",
                 mapOf(
@@ -247,12 +433,13 @@ class NeteaseDirectInterceptor : Interceptor {
             )
             "likelist" -> DirectRequest("/api/song/like/get", mapOf("uid" to query.required("uid")))
             "record/recent/playlist" -> DirectRequest(
-                "/api/playlist/play/record/list",
+                "/api/play-record/playlist/list",
                 mapOf(
                     "limit" to (query["limit"] ?: "20"),
                     "offset" to (query["offset"] ?: "0"),
                     "total" to "true"
-                )
+                ),
+                crypto = CryptoMode.WEAPI
             )
             "record/recent/song" -> DirectRequest(
                 "/api/play-record/song/list",
@@ -260,14 +447,16 @@ class NeteaseDirectInterceptor : Interceptor {
                     "limit" to (query["limit"] ?: "100"),
                     "offset" to (query["offset"] ?: "0"),
                     "total" to "true"
-                )
+                ),
+                crypto = CryptoMode.WEAPI
             )
             "user/record" -> DirectRequest(
                 "/api/v1/play/record",
                 mapOf(
                     "uid" to query.required("uid"),
                     "type" to (query["type"] ?: "1")
-                )
+                ),
+                crypto = CryptoMode.WEAPI
             )
             "comment/music" -> DirectRequest(
                 "/api/v1/resource/comments/R_SO_4_${query.required("id")}",
@@ -287,21 +476,74 @@ class NeteaseDirectInterceptor : Interceptor {
                     "startMusicId" to (query["sid"] ?: query.required("id")),
                     "count" to (query["count"] ?: "20")
                 ),
-                API_HOST
+                host = API_HOST
             )
-            "scrobble" -> DirectRequest(
-                "/api/feedback/weblog",
-                mapOf(
-                    "logs" to """[{"action":"play","json":{"download":0,"end":"playend","id":${query.required("id")},"sourceId":${query["sourceid"] ?: "0"},"time":${query["time"] ?: "0"},"type":"song","wifi":0,"source":"list","mainsite":1,"content":""}}]"""
+            "scrobble" -> {
+                val id = query.required("id")
+                val sourceId = query["sourceid"]?.takeIf { it.isNotEmpty() && it != "0" }.orEmpty()
+                val action = query["action"] ?: "play"
+                val logs = if (action == "startplay") {
+                    listOf(
+                        linkedMapOf(
+                            "action" to "startplay",
+                            "json" to linkedMapOf(
+                                "id" to id,
+                                "type" to "song",
+                                "mainsite" to "1",
+                                "mainsiteWeb" to "1",
+                                "content" to "id=$sourceId"
+                            )
+                        )
+                    )
+                } else {
+                    listOf(
+                        linkedMapOf(
+                            "action" to "play",
+                            "json" to linkedMapOf(
+                                "download" to 0,
+                                "end" to "playend",
+                                "id" to id,
+                                "sourceId" to sourceId,
+                                "time" to (query["time"] ?: "0"),
+                                "type" to "song",
+                                "wifi" to (query["wifi"]?.toIntOrNull() ?: 0),
+                                "source" to "list",
+                                "mainsite" to "1",
+                                "mainsiteWeb" to "1",
+                                "content" to "id=$sourceId"
+                            )
+                        )
+                    )
+                }
+                DirectRequest(
+                    "/api/feedback/weblog",
+                    mapOf("logs" to GsonUtils.toJson(logs).orEmpty()),
+                    host = CLIENT_LOG_HOST,
+                    crypto = CryptoMode.EAPI_OSX
                 )
-            )
+            }
             else -> null
+        }
+    }
+
+    private fun persistRotatedCookie(baseCookie: String, response: Response) {
+        if (baseCookie.isEmpty()) return
+        val updates = parseSetCookies(response.headers("Set-Cookie"))
+        if (updates.isEmpty()) return
+        if (!updates.containsKey("MUSIC_U") && !updates.containsKey("__csrf")) return
+        val current = AccountPreference.cookie
+        if (current.isBlank()) return
+        val merged = NeteaseDeviceIdentity.mergeCookie(current, updates)
+        if (merged != current) {
+            AccountPreference.cookie = merged
         }
     }
 
     private fun Response.injectSetCookieToJson(): Response {
         val bodyString = body?.string().orEmpty()
-        val setCookie = headers("set-cookie").joinToString(";") { it.substringBefore(";") }
+        val setCookie = parseSetCookies(headers("Set-Cookie"))
+            .entries
+            .joinToString("; ") { "${it.key}=${it.value}" }
         val json = runCatching {
             JsonParser.parseString(bodyString).asJsonObject
         }.getOrElse {
@@ -331,6 +573,24 @@ class NeteaseDirectInterceptor : Interceptor {
             .build()
     }
 
+    private fun parseSetCookies(setCookies: List<String>): LinkedHashMap<String, String> {
+        val result = linkedMapOf<String, String>()
+        setCookies.forEach { line ->
+            line.split(Regex(",(?=\\s*[A-Za-z0-9_\\-]+=)")).forEach { part ->
+                val item = part.trim().substringBefore(';')
+                val index = item.indexOf('=')
+                if (index > 0) {
+                    val name = item.substring(0, index).trim()
+                    val value = item.substring(index + 1).trim()
+                    if (name.isNotEmpty() && value.isNotEmpty()) {
+                        result[name] = value
+                    }
+                }
+            }
+        }
+        return result
+    }
+
     private fun syntheticJsonResponse(request: Request, json: String): Response {
         return Response.Builder()
             .request(request)
@@ -355,15 +615,33 @@ class NeteaseDirectInterceptor : Interceptor {
         }
     }
 
+    private enum class CryptoMode {
+        NONE,
+        WEAPI,
+        EAPI_PC,
+        EAPI_OSX,
+        EAPI_SONG_URL
+    }
+
     private data class DirectRequest(
         val path: String,
-        val data: Map<String, String> = emptyMap(),
-        val host: String = MUSIC_HOST
+        val data: Map<String, Any?> = emptyMap(),
+        val host: String = MUSIC_HOST,
+        val crypto: CryptoMode = CryptoMode.NONE
     )
 
     companion object {
         private const val MUSIC_HOST = "music.163.com"
         private const val API_HOST = "interface.music.163.com"
+        private const val INTERFACE3_HOST = "interface3.music.163.com"
+        private const val INTERFACE_PC_HOST = "interfacepc.music.163.com"
+        private const val CLIENT_LOG_HOST = "clientlog.music.163.com"
+        private const val WEB_UA =
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 Edg/124.0.0.0"
+        private const val PC_CLIENT_UA =
+            "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 NeteaseMusicDesktop/3.1.29.205117"
+        private const val OSX_UA =
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
         private val JSON = "application/json; charset=utf-8".toMediaType()
     }
 }
@@ -372,13 +650,17 @@ private fun okhttp3.HttpUrl.queryMap(): Map<String, String> {
     return queryParameterNames.associateWith { queryParameter(it).orEmpty() }
 }
 
-private fun Map<String, String>.toFormBody(): FormBody {
+private fun Map<String, Any?>.toFormBody(): FormBody {
     val builder = FormBody.Builder()
-    forEach { (key, value) -> builder.add(key, value) }
+    forEach { (key, value) ->
+        if (value != null) {
+            builder.add(key, value.toString())
+        }
+    }
     return builder.build()
 }
 
-private fun Map<String, String>.required(name: String): String {
-    return this[name]?.takeIf { it.isNotEmpty() }
+private fun Map<String, Any?>.required(name: String): String {
+    return this[name]?.toString()?.takeIf { it.isNotEmpty() }
         ?: throw IllegalArgumentException("missing required query: $name")
 }

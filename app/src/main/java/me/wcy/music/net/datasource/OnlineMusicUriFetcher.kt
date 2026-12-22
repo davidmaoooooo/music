@@ -2,10 +2,6 @@ package me.wcy.music.net.datasource
 
 import android.net.Uri
 import android.util.Log
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.wcy.music.discover.DiscoverApi
 import me.wcy.music.common.bean.SongData
@@ -21,11 +17,8 @@ import top.wangchenyan.common.net.apiCall
  */
 object OnlineMusicUriFetcher {
     private const val TAG = "OnlineMusicUriFetcher"
-    private const val PREFETCH_TTL_MS = 10 * 60 * 1000L
-    private const val MAX_PREFETCHED_URLS = 24
+    private const val MAX_METADATA_CACHE_SIZE = 1000
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val prefetchedUrls = mutableMapOf<Long, PrefetchedUrl>()
     private val songMetadataCache = mutableMapOf<Long, ThirdPartyMusicInfo>()
 
     fun fetchPlayUrl(uri: Uri): String {
@@ -33,33 +26,8 @@ object OnlineMusicUriFetcher {
             return it
         }
         val songId = uri.getQueryParameter("id")?.toLongOrNull() ?: return uri.toString()
-        getPrefetchedUrl(songId)?.let { return it }
         return runBlocking {
             fetchPlayUrl(uri, songId)
-        }
-    }
-
-    fun prefetch(songIds: List<Long>) {
-        if (ConfigPreferences.thirdPartySourceEnabled) return
-        if (songIds.isEmpty()) return
-        scope.launch {
-            songIds.distinct().forEach { songId ->
-                if (getPrefetchedUrl(songId) != null) return@forEach
-                val url = fetchPlayUrl(songId, ConfigPreferences.playSoundQuality)
-                if (url.isNotEmpty()) {
-                    synchronized(prefetchedUrls) {
-                        trimExpiredLocked()
-                        prefetchedUrls[songId] = PrefetchedUrl(url, System.currentTimeMillis())
-                        trimOverflowLocked()
-                    }
-                }
-            }
-        }
-    }
-
-    fun clearPrefetchedUrls() {
-        synchronized(prefetchedUrls) {
-            prefetchedUrls.clear()
         }
     }
 
@@ -165,36 +133,4 @@ object OnlineMusicUriFetcher {
             interval = getQueryParameter("duration")?.toLongOrNull() ?: fallback?.interval ?: 0L
         )
     }
-
-    private fun getPrefetchedUrl(songId: Long): String? {
-        synchronized(prefetchedUrls) {
-            val cached = prefetchedUrls[songId] ?: return null
-            if (System.currentTimeMillis() - cached.timeMs > PREFETCH_TTL_MS) {
-                prefetchedUrls.remove(songId)
-                return null
-            }
-            return cached.url
-        }
-    }
-
-    private fun trimExpiredLocked() {
-        val now = System.currentTimeMillis()
-        prefetchedUrls.entries.removeAll { now - it.value.timeMs > PREFETCH_TTL_MS }
-    }
-
-    private fun trimOverflowLocked() {
-        if (prefetchedUrls.size <= MAX_PREFETCHED_URLS) return
-        val overflow = prefetchedUrls.size - MAX_PREFETCHED_URLS
-        prefetchedUrls.entries
-            .sortedBy { it.value.timeMs }
-            .take(overflow)
-            .forEach { prefetchedUrls.remove(it.key) }
-    }
-
-    private data class PrefetchedUrl(
-        val url: String,
-        val timeMs: Long
-    )
-
-    private const val MAX_METADATA_CACHE_SIZE = 1000
 }

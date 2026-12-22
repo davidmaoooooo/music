@@ -21,7 +21,7 @@
         android:paddingTop="10dp">
 
         <TextView
-            android:id="@+id/tvListenTogetherTitle"
+            android:id="@+id/tvAppTitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="@string/app_name"
@@ -30,60 +30,4 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <LinearLayout
-        android:id="@+id/listenTogetherStatusCard"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginHorizontal="16dp"
-        android:layout_marginTop="12dp"
-        android:background="@drawable/bg_drawer_status_card"
-        android:orientation="vertical"
-        android:padding="16dp"
-        android:visibility="gone">
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <ImageView
-                android:layout_width="18dp"
-                android:layout_height="18dp"
-                android:src="@drawable/ic_link"
-                app:tint="?attr/colorPrimary" />
-
-            <TextView
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:layout_weight="1"
-                android:text="一起听已连接"
-                android:textColor="@color/common_text_h1_color"
-                android:textSize="13dp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <TextView
-            android:id="@+id/tvListenTogetherStatus"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:lineSpacingExtra="3dp"
-            android:textColor="@color/common_text_h1_color"
-            android:textSize="12dp" />
-    </LinearLayout>
-
-    <TextView
-        android:id="@+id/tvListenTogetherExit"
-        android:layout_width="match_parent"
-        android:layout_height="40dp"
-        android:layout_marginHorizontal="16dp"
-        android:layout_marginTop="12dp"
-        android:background="@drawable/bg_drawer_exit_action"
-        android:gravity="center"
-        android:text="退出一起听"
-        android:textColor="?attr/colorPrimary"
-        android:textSize="13dp"
-        android:visibility="gone" />
 </LinearLayout>

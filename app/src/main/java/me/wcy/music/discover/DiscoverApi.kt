@@ -107,6 +107,8 @@ interface DiscoverApi {
         @Query("id") id: Long,
         @Query("time") time: Long,
         @Query("sourceid") sourceId: Long = 0L,
+        @Query("action") action: String = "play",
+        @Query("wifi") wifi: Int = 0,
     ): JsonObject
 
     @POST("comment/music")

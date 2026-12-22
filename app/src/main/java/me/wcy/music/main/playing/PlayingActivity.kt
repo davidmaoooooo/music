@@ -48,8 +48,6 @@ import me.wcy.music.consts.RoutePath
 import me.wcy.music.databinding.ActivityPlayingBinding
 import me.wcy.music.discover.DiscoverApi
 import me.wcy.music.ext.registerReceiverCompat
-import me.wcy.music.listen.ListenTogetherDialog
-import me.wcy.music.listen.ListenTogetherManager
 import me.wcy.music.main.playlist.CurrentPlaylistFragment
 import me.wcy.music.mine.MineApi
 import me.wcy.music.net.datasource.OnlineMusicUriFetcher
@@ -115,7 +113,6 @@ class PlayingActivity : BaseMusicActivity() {
         setContentView(viewBinding.root)
 
         initWindowInsets()
-        ListenTogetherManager.bind(playerController)
         initTitle()
         initVolume()
         initCover()
@@ -161,24 +158,9 @@ class PlayingActivity : BaseMusicActivity() {
 
     private fun initTitle() {
         applyTitleBarColors()
-        updateListenTogetherEntryVisibility()
         viewBinding.titleLayout.ivClose.setOnClickListener {
             onBackPressed()
         }
-        viewBinding.titleLayout.ivListenTogether.setOnClickListener {
-            if (ConfigPreferences.listenTogetherEnabled) {
-                ListenTogetherDialog(this).show()
-            }
-        }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        updateListenTogetherEntryVisibility()
-    }
-
-    private fun updateListenTogetherEntryVisibility() {
-        viewBinding.titleLayout.ivListenTogether.isVisible = ConfigPreferences.listenTogetherEnabled
     }
 
     private fun applyPlayingSystemBars() {
@@ -197,7 +179,6 @@ class PlayingActivity : BaseMusicActivity() {
         val iconColor = ColorStateList.valueOf(getColor(R.color.playing_on_surface))
         val subTextColor = getColor(R.color.playing_on_surface_variant)
         viewBinding.titleLayout.ivClose.imageTintList = iconColor
-        viewBinding.titleLayout.ivListenTogether.imageTintList = iconColor
         viewBinding.titleLayout.tvTitle.setTextColor(iconColor)
         viewBinding.titleLayout.tvArtist.setTextColor(subTextColor)
     }
@@ -207,8 +188,17 @@ class PlayingActivity : BaseMusicActivity() {
             audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         viewBinding.volumeLayout.sbVolume.progress =
             audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-        val filter = IntentFilter(VOLUME_CHANGED_ACTION)
-        registerReceiverCompat(volumeReceiver, filter)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        registerReceiverCompat(volumeReceiver, IntentFilter(VOLUME_CHANGED_ACTION))
+    }
+
+    override fun onStop() {
+        super.onStop()
+        viewBinding.albumCoverView.pause()
+        runCatching { unregisterReceiver(volumeReceiver) }
     }
 
     private fun initCover() {
@@ -402,13 +392,17 @@ class PlayingActivity : BaseMusicActivity() {
 
     private fun initPlayControl() {
         lifecycleScope.launch {
-            playerController.playMode.collectLatest { playMode ->
-                viewBinding.controlLayout.ivMode.setImageLevel(playMode.value)
-            }
-        }
-        lifecycleScope.launch {
-            playerController.heartModeEnabled.collectLatest { enabled ->
-                viewBinding.controlLayout.ivHeartMode.isSelected = enabled
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    playerController.playMode.collectLatest { playMode ->
+                        viewBinding.controlLayout.ivMode.setImageLevel(playMode.value)
+                    }
+                }
+                launch {
+                    playerController.heartModeEnabled.collectLatest { enabled ->
+                        viewBinding.controlLayout.ivHeartMode.isSelected = enabled
+                    }
+                }
             }
         }
 
@@ -495,58 +489,39 @@ class PlayingActivity : BaseMusicActivity() {
             viewBinding.albumCoverView.reset()
             updatePlayState(playerController.playState.value)
             updateOnlineActionsState(song)
-            if (ListenTogetherManager.state.value.currentTitle.isEmpty()) {
-                ListenTogetherManager.onLocalSongChanged(song)
-            }
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                playerController.currentSong.collectLatest { song ->
-                    if (song != null) {
-                        onSongUpdate(song)
-                    } else {
-                        finish()
+                launch {
+                    playerController.currentSong.collectLatest { song ->
+                        if (song != null) {
+                            onSongUpdate(song)
+                        } else {
+                            finish()
+                        }
                     }
                 }
-            }
-        }
-
-        lifecycleScope.launch {
-            playerController.playState.collectLatest { playState ->
-                updatePlayState(playState)
-            }
-        }
-
-        lifecycleScope.launch {
-            playerController.playProgress.collectLatest { progress ->
-                if (isDraggingProgress.not()) {
-                    viewBinding.controlLayout.sbProgress.progress = progress.toInt()
+                launch {
+                    playerController.playState.collectLatest { playState ->
+                        updatePlayState(playState)
+                    }
                 }
-                if (viewBinding.lrcView.hasLrc()) {
-                    viewBinding.lrcView.updateTime(progress)
+                launch {
+                    playerController.playProgress.collectLatest { progress ->
+                        if (isDraggingProgress.not()) {
+                            viewBinding.controlLayout.sbProgress.progress = progress.toInt()
+                        }
+                        if (viewBinding.lrcView.hasLrc()) {
+                            viewBinding.lrcView.updateTime(progress)
+                        }
+                    }
                 }
-            }
-        }
-
-        lifecycleScope.launch {
-            playerController.bufferingPercent.collectLatest { percent ->
-                viewBinding.controlLayout.sbProgress.secondaryProgress =
-                    viewBinding.controlLayout.sbProgress.max * percent / 100
-            }
-        }
-
-        lifecycleScope.launch {
-            ListenTogetherManager.state.collectLatest { state ->
-                val active = ConfigPreferences.listenTogetherEnabled && state.roomCode.isNotEmpty()
-                viewBinding.tvListenTogetherStatus.isVisible = active
-                viewBinding.tvListenTogetherStatus.text = if (active) {
-                    val peer = state.peerName.ifEmpty { "等待对方" }
-                    val role = if (state.role == me.wcy.music.listen.ListenTogetherRole.Owner) "房主 · " else ""
-                    "${role}房间 ${state.roomCode} · $peer"
-                } else {
-                    ""
+                launch {
+                    playerController.bufferingPercent.collectLatest { percent ->
+                        viewBinding.controlLayout.sbProgress.secondaryProgress =
+                            viewBinding.controlLayout.sbProgress.max * percent / 100
+                    }
                 }
-                viewBinding.titleLayout.ivListenTogether.isSelected = active
             }
         }
     }
@@ -676,7 +651,6 @@ class PlayingActivity : BaseMusicActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        unregisterReceiver(volumeReceiver)
         defaultCoverBitmap.recycle()
     }
 

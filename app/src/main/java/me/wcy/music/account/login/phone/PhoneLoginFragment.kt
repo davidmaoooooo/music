@@ -1,20 +1,25 @@
 package me.wcy.music.account.login.phone
 
+import android.app.Activity
+import android.content.Intent
 import android.view.View
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import top.wangchenyan.common.ext.viewBindings
-import top.wangchenyan.common.utils.ToastUtils
 import me.wcy.music.account.login.LoginRouteFragment
+import me.wcy.music.account.login.web.WebLoginActivity
 import me.wcy.music.account.service.UserService
 import me.wcy.music.common.BaseMusicFragment
 import me.wcy.music.consts.RoutePath
 import me.wcy.music.databinding.FragmentPhoneLoginBinding
 import me.wcy.router.annotation.Route
+import top.wangchenyan.common.ext.showConfirmDialog
+import top.wangchenyan.common.ext.viewBindings
+import top.wangchenyan.common.utils.ToastUtils
 import javax.inject.Inject
 
 /**
@@ -28,6 +33,14 @@ class PhoneLoginFragment : BaseMusicFragment() {
 
     @Inject
     lateinit var userService: UserService
+
+    private val webLoginLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            setResultAndFinish()
+        }
+    }
 
     override fun getRootView(): View {
         return viewBinding.root
@@ -62,7 +75,7 @@ class PhoneLoginFragment : BaseMusicFragment() {
                 val res = viewModel.sendPhoneCode(phone)
                 if (res.isSuccess().not()) {
                     viewBinding.tvSendCode.isEnabled = true
-                    ToastUtils.show(res.msg)
+                    ToastUtils.show(res.msg.orEmpty().ifEmpty { "验证码发送失败" })
                 }
             }
         }
@@ -84,10 +97,21 @@ class PhoneLoginFragment : BaseMusicFragment() {
                 if (res.isSuccess()) {
                     ToastUtils.show("登录成功")
                     setResultAndFinish()
+                } else if (res.code == -462 || res.code == 8821) {
+                    activity?.showConfirmDialog(
+                        title = "需要安全验证",
+                        message = "当前登录触发了网易云安全验证，建议改用官方网页登录。",
+                        confirmButton = "网页登录",
+                        onCancelClick = {}
+                    ) {
+                        openWebLogin()
+                    }
                 } else {
-                    ToastUtils.show(res.msg.orEmpty().ifEmpty {
-                        "登录失败，请更新服务端版本或稍后重试"
-                    })
+                    ToastUtils.show(
+                        res.msg.orEmpty().ifEmpty {
+                            "登录失败，请更新服务端版本或稍后重试"
+                        }
+                    )
                 }
             }
         }
@@ -115,6 +139,13 @@ class PhoneLoginFragment : BaseMusicFragment() {
                 finish()
             }
         }
+        viewBinding.tvWebLogin.setOnClickListener {
+            openWebLogin()
+        }
+    }
+
+    private fun openWebLogin() {
+        webLoginLauncher.launch(Intent(requireContext(), WebLoginActivity::class.java))
     }
 
     private fun initDataObserver() {

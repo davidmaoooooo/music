@@ -14,13 +14,13 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.wcy.music.account.service.UserServiceModule.Companion.userService
 import me.wcy.music.discover.DiscoverApi
 import me.wcy.music.discover.playlist.detail.bean.HeartModeItemData
-import me.wcy.music.listen.ListenTogetherManager
 import me.wcy.music.mine.MineApi
 import me.wcy.music.storage.db.MusicDatabase
 import me.wcy.music.storage.preference.ConfigPreferences
@@ -67,14 +67,20 @@ class PlayerControllerImpl(
     override val heartModeEnabled = _heartModeEnabled.toUnMutable()
 
     private var audioSessionId = 0
-    private var applyingRemote = false
     private var heartModeSession: HeartModeSession? = null
     private var heartModeAppendJob: Job? = null
     private var appOpenSongId: Long = 0
-    private var scrobbleJob: Job? = null
-    private var scrobbledMediaId: String? = null
     private var progressJob: Job? = null
     private val restoreJob: Job
+
+    private var playSessionMediaId: String? = null
+    private var playSessionSongId: Long = 0
+    private var playSessionSourceId: Long = 0
+    private var playSessionDurationMs: Long = 0
+    private var playSessionListenedMs: Long = 0
+    private var playSessionLastPositionMs: Long = 0
+    private var playSessionStartedReported = false
+    private var playSessionPlayReported = false
 
     init {
         player.playWhenReady = false
@@ -83,6 +89,8 @@ class PlayerControllerImpl(
                 super.onPlaybackStateChanged(playbackState)
                 when (playbackState) {
                     Player.STATE_IDLE -> {
+                        finishScrobbleSession()
+                        resetScrobbleSession()
                         stopProgressUpdates(reset = true)
                         _playState.value = PlayState.Idle
                         _playProgress.value = 0
@@ -100,6 +108,7 @@ class PlayerControllerImpl(
                     }
 
                     Player.STATE_ENDED -> {
+                        finishScrobbleSession()
                     }
                 }
             }
@@ -109,8 +118,8 @@ class PlayerControllerImpl(
                 if (player.playbackState == Player.STATE_READY) {
                     _playState.value = if (isPlaying) PlayState.Playing else PlayState.Pause
                     updateProgressUpdates(isPlaying)
-                    if (!applyingRemote) {
-                        ListenTogetherManager.onLocalPlayStateChanged(isPlaying)
+                    if (isPlaying) {
+                        startScrobbleSessionIfNeeded()
                     }
                 }
             }
@@ -126,26 +135,22 @@ class PlayerControllerImpl(
                     oldPosition.mediaItemIndex == newPosition.mediaItemIndex &&
                     newPosition.positionMs < oldPosition.positionMs
                 ) {
-                    scrobbledMediaId = null
-                }
-                if (!applyingRemote && reason == Player.DISCONTINUITY_REASON_SEEK) {
-                    ListenTogetherManager.onLocalSeek(player.currentPosition)
+                    finishScrobbleSession()
+                    resetScrobbleSession()
+                } else if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                    playSessionLastPositionMs = newPosition.positionMs
                 }
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 super.onMediaItemTransition(mediaItem, reason)
+                finishScrobbleSession()
+                resetScrobbleSession()
                 mediaItem ?: return
                 val playlist = _playlist.value
                 val current = playlist.find { it.mediaId == mediaItem.mediaId }
                 _currentSong.value = current
-                if (scrobbledMediaId != mediaItem.mediaId) {
-                    scrobbledMediaId = null
-                }
                 maybeAppendHeartModeSongs(current)
-                if (!applyingRemote) {
-                    ListenTogetherManager.onLocalSongChanged(current)
-                }
             }
 
             @OptIn(UnstableApi::class)
@@ -196,6 +201,14 @@ class PlayerControllerImpl(
             }
         }
 
+        // 界面重新订阅进度时立即刷新一次，避免后台 5 秒节流造成进度滞后
+        launch(Dispatchers.Main.immediate) {
+            _playProgress.subscriptionCount.collect { count ->
+                if (count > 0) {
+                    _playProgress.value = player.currentPosition
+                }
+            }
+        }
     }
 
     @MainThread
@@ -218,7 +231,6 @@ class PlayerControllerImpl(
             }
             _playlist.value = newPlaylist
             play(song.mediaId)
-            ListenTogetherManager.onLocalPlaylistChanged()
         }
     }
 
@@ -230,13 +242,7 @@ class PlayerControllerImpl(
     @MainThread
     override fun replaceAll(songList: List<MediaItem>, song: MediaItem, playWhenReady: Boolean) {
         stopHeartModeSession()
-        replaceAllInternal(songList, song, playWhenReady, remote = false)
-    }
-
-    @MainThread
-    override fun replaceAllFromRemote(songList: List<MediaItem>, song: MediaItem, playWhenReady: Boolean) {
-        stopHeartModeSession()
-        replaceAllInternal(songList, song, playWhenReady, remote = true)
+        replaceAllInternal(songList, song, playWhenReady)
     }
 
     @MainThread
@@ -275,7 +281,7 @@ class PlayerControllerImpl(
                         playlistId
                     )
                 } else {
-                    replaceAllInternal(sessionSongs, seedSong, playWhenReady = true, remote = false, keepHeartMode = true)
+                    replaceAllInternal(sessionSongs, seedSong, playWhenReady = true, keepHeartMode = true)
                 }
             }.onFailure {
                 stopHeartModeSession()
@@ -303,42 +309,27 @@ class PlayerControllerImpl(
             db.playlistDao().clear()
             db.playlistDao().insertAll(merged.map { it.toSongEntity() })
         }
-        ListenTogetherManager.onLocalPlaylistChanged()
     }
 
     private fun replaceAllInternal(
         songList: List<MediaItem>,
         song: MediaItem,
         playWhenReady: Boolean,
-        remote: Boolean,
         keepHeartMode: Boolean = false
     ) {
         launch(Dispatchers.Main.immediate) {
-            if (!keepHeartMode && !remote) {
+            if (!keepHeartMode) {
                 stopHeartModeSession()
             }
-            if (remote) applyingRemote = true
-            try {
-                restoreJob.join()
-                withContext(Dispatchers.IO) {
-                    db.playlistDao().clear()
-                    db.playlistDao().insertAll(songList.map { it.toSongEntity() })
-                }
-                player.setMediaItems(songList)
-                _playlist.value = songList
-                _currentSong.value = song
-                playInternal(song.mediaId, playWhenReady)
-                if (!remote) {
-                    ListenTogetherManager.onLocalPlaylistChanged()
-                }
-            } finally {
-                if (remote) {
-                    launch {
-                        delay(500L)
-                        applyingRemote = false
-                    }
-                }
+            restoreJob.join()
+            withContext(Dispatchers.IO) {
+                db.playlistDao().clear()
+                db.playlistDao().insertAll(songList.map { it.toSongEntity() })
             }
+            player.setMediaItems(songList)
+            _playlist.value = songList
+            _currentSong.value = song
+            playInternal(song.mediaId, playWhenReady)
         }
     }
 
@@ -372,7 +363,7 @@ class PlayerControllerImpl(
         _currentSong.value = playlist[index]
         _playProgress.value = 0
         _bufferingPercent.value = 0
-        scrobbledMediaId = null
+        resetScrobbleSession()
     }
 
     @MainThread
@@ -391,7 +382,6 @@ class PlayerControllerImpl(
                     db.playlistDao().delete(song.toSongEntity())
                 }
                 player.removeMediaItem(index)
-                ListenTogetherManager.onLocalPlaylistChanged()
             }
         }
     }
@@ -408,7 +398,6 @@ class PlayerControllerImpl(
             player.clearMediaItems()
             _playlist.value = emptyList()
             _currentSong.value = null
-            ListenTogetherManager.onLocalPlaylistChanged()
         }
     }
 
@@ -529,6 +518,8 @@ class PlayerControllerImpl(
 
     @MainThread
     override fun stop() {
+        finishScrobbleSession()
+        resetScrobbleSession()
         player.stop()
         stopProgressUpdates(reset = true)
         _playState.value = PlayState.Idle
@@ -548,9 +539,13 @@ class PlayerControllerImpl(
         progressJob = launch(Dispatchers.Main.immediate) {
             while (true) {
                 val position = player.currentPosition
-                _playProgress.value = position
-                maybeScrobbleCurrentSong(position)
-                delay(1000)
+                val hasUi = _playProgress.subscriptionCount.value > 0
+                if (hasUi) {
+                    _playProgress.value = position
+                }
+                updateScrobble(position)
+                // 界面不可见时降低到 5 秒一次，减少后台唤醒
+                delay(if (hasUi) 1000L else 5000L)
             }
         }
     }
@@ -642,7 +637,6 @@ class PlayerControllerImpl(
                     db.playlistDao().clear()
                     db.playlistDao().insertAll(merged.map { it.toSongEntity() })
                 }
-                ListenTogetherManager.onLocalPlaylistChanged()
             }
         }
     }
@@ -669,27 +663,79 @@ class PlayerControllerImpl(
     }
 
 
-    private fun maybeScrobbleCurrentSong(position: Long) {
+    private fun startScrobbleSessionIfNeeded() {
         val current = _currentSong.value ?: return
         if (current.isLocal()) return
-        if (current.getSongId() <= 0) return
-        if (scrobbledMediaId == current.mediaId) return
-        if (scrobbleJob?.isActive == true) return
+        val songId = current.getSongId()
+        if (songId <= 0) return
         val duration = current.mediaMetadata.getDuration()
         if (duration <= 0) return
-        val threshold = minOf(duration / 2, SCROBBLE_MAX_THRESHOLD_MS)
-        if (position < threshold) return
-
-        scrobbledMediaId = current.mediaId
-        scrobbleJob = launch(Dispatchers.IO) {
-            kotlin.runCatching {
-                DiscoverApi.get().scrobble(
-                    id = current.getSongId(),
-                    sourceId = current.getSourcePlaylistId(),
-                    time = (position / 1000).coerceAtLeast(1L)
-                )
-            }
+        if (playSessionMediaId != current.mediaId) {
+            resetScrobbleSession()
+            playSessionMediaId = current.mediaId
+            playSessionSongId = songId
+            playSessionSourceId = current.getSourcePlaylistId().takeIf { it > 0 } ?: 0L
+            playSessionDurationMs = duration
+            playSessionLastPositionMs = player.currentPosition
         }
+        if (!playSessionStartedReported) {
+            playSessionStartedReported = true
+            ScrobbleReporter.reportStart(playSessionSongId, playSessionSourceId)
+        }
+    }
+
+    private fun updateScrobble(position: Long) {
+        val current = _currentSong.value ?: return
+        if (current.isLocal()) return
+        startScrobbleSessionIfNeeded()
+        if (playSessionMediaId != current.mediaId) return
+        if (playSessionDurationMs <= 0) return
+
+        val delta = position - playSessionLastPositionMs
+        playSessionLastPositionMs = position
+        if (delta in 1..SCROBBLE_MAX_TICK_MS) {
+            playSessionListenedMs += delta
+        }
+
+        val duration = playSessionDurationMs
+        val reachedThreshold = position >= duration * 8 / 10 || position >= duration - 1000
+        val listenedEnough = playSessionListenedMs >= minOf(duration / 2, SCROBBLE_MIN_LISTEN_MS)
+        if (!playSessionPlayReported && reachedThreshold && listenedEnough) {
+            playSessionPlayReported = true
+            ScrobbleReporter.reportPlay(
+                playSessionSongId,
+                playSessionSourceId,
+                (playSessionListenedMs / 1000).coerceAtLeast(1L)
+            )
+        }
+    }
+
+    private fun finishScrobbleSession() {
+        if (playSessionPlayReported || playSessionMediaId == null) return
+        val duration = playSessionDurationMs
+        if (duration <= 0) return
+        val listenedEnough = playSessionListenedMs >= minOf(duration / 2, SCROBBLE_MIN_LISTEN_MS)
+        val reachedThreshold = playSessionLastPositionMs >= duration * 8 / 10 ||
+            playSessionLastPositionMs >= duration - 1000
+        if (listenedEnough && reachedThreshold) {
+            playSessionPlayReported = true
+            ScrobbleReporter.reportPlay(
+                playSessionSongId,
+                playSessionSourceId,
+                (playSessionListenedMs / 1000).coerceAtLeast(1L)
+            )
+        }
+    }
+
+    private fun resetScrobbleSession() {
+        playSessionMediaId = null
+        playSessionSongId = 0
+        playSessionSourceId = 0
+        playSessionDurationMs = 0
+        playSessionListenedMs = 0
+        playSessionLastPositionMs = 0
+        playSessionStartedReported = false
+        playSessionPlayReported = false
     }
 
     private data class HeartModeSession(
@@ -701,6 +747,7 @@ class PlayerControllerImpl(
     private companion object {
         private const val HEART_MODE_FETCH_COUNT = 30
         private const val HEART_MODE_APPEND_THRESHOLD = 3
-        private const val SCROBBLE_MAX_THRESHOLD_MS = 60_000L
+        private const val SCROBBLE_MAX_TICK_MS = 7_000L
+        private const val SCROBBLE_MIN_LISTEN_MS = 30_000L
     }
 }

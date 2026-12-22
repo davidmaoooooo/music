@@ -14,8 +14,6 @@ import top.wangchenyan.common.storage.PreferencesFile
  */
 object ConfigPreferences :
     IPreferencesFile by PreferencesFile(CommonApp.app, PreferenceName.CONFIG, false) {
-    const val DEFAULT_LISTEN_TOGETHER_WORKER_URL = "https://ncm.mjz0227.ccwu.cc"
-
     var playSoundQuality by IPreferencesFile.StringProperty(
         StringUtils.getString(R.string.setting_key_play_sound_quality),
         "standard"
@@ -58,30 +56,19 @@ object ConfigPreferences :
 
     var musicCacheLimitMb: String by IPreferencesFile.StringProperty("music_cache_limit_mb", "200")
 
-    var listenTogetherWorkerUrl: String by IPreferencesFile.StringProperty(
-        "listen_together_worker_url",
-        ""
-    )
+    /** 网易云设备身份（持久化，一台设备一套）。 */
+    var neteaseDeviceId by IPreferencesFile.StringProperty("netease_device_id", "")
 
-    val resolvedListenTogetherWorkerUrl: String
-        get() = listenTogetherWorkerUrl.ifBlank { DEFAULT_LISTEN_TOGETHER_WORKER_URL }
+    var neteaseNmtid by IPreferencesFile.StringProperty("netease_nmtid", "")
 
-    fun sanitizeListenTogetherWorkerUrl(value: String): String {
-        val trimmed = value.trim().trimEnd('/')
-        return trimmed.takeUnless {
-            it.equals(DEFAULT_LISTEN_TOGETHER_WORKER_URL, ignoreCase = true)
-        }.orEmpty()
-    }
+    var neteaseNtesNuid by IPreferencesFile.StringProperty("netease_ntes_nuid", "")
 
-    var listenTogetherDebugLog: Boolean by IPreferencesFile.BooleanProperty(
-        "listen_together_debug_log",
-        false
-    )
+    var neteaseNtesNnid by IPreferencesFile.StringProperty("netease_ntes_nnid", "")
 
-    var listenTogetherEnabled: Boolean by IPreferencesFile.BooleanProperty(
-        "listen_together_enabled",
-        false
-    )
+    var neteaseWnmcid by IPreferencesFile.StringProperty("netease_wnmcid", "")
+
+    /** 尚未成功上报的听歌记录（JSON 数组）。 */
+    var pendingScrobbles by IPreferencesFile.StringProperty("pending_scrobbles", "[]")
 
     var thirdPartySourceEnabled: Boolean by IPreferencesFile.BooleanProperty(
         "third_party_source_enabled",

@@ -1,20 +1,24 @@
 package me.wcy.music.account.login.qrcode
 
+import android.app.Activity
+import android.content.Intent
 import android.view.View
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.isVisible
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import top.wangchenyan.common.ext.viewBindings
 import me.wcy.music.account.bean.LoginResultData
 import me.wcy.music.account.login.LoginRouteFragment
+import me.wcy.music.account.login.web.WebLoginActivity
 import me.wcy.music.account.service.UserService
 import me.wcy.music.common.BaseMusicFragment
 import me.wcy.music.consts.RoutePath
 import me.wcy.music.databinding.FragmentQrcodeLoginBinding
 import me.wcy.router.annotation.Route
+import top.wangchenyan.common.ext.viewBindings
 import javax.inject.Inject
 
 /**
@@ -29,6 +33,14 @@ class QrcodeLoginFragment : BaseMusicFragment() {
     @Inject
     lateinit var userService: UserService
 
+    private val webLoginLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            setResultAndFinish()
+        }
+    }
+
     override fun getRootView(): View {
         return viewBinding.root
     }
@@ -41,6 +53,9 @@ class QrcodeLoginFragment : BaseMusicFragment() {
                 setResult(LoginRouteFragment.RESULT_SWITCH_PHONE)
                 finish()
             }
+        }
+        viewBinding.tvWebLogin.setOnClickListener {
+            openWebLogin()
         }
 
         loadQrCode()
@@ -76,6 +91,14 @@ class QrcodeLoginFragment : BaseMusicFragment() {
                             }
                         }
 
+                        -462, 8821 -> {
+                            viewBinding.tvStatus.isVisible = true
+                            viewBinding.tvStatus.text = "触发安全验证，点击网页登录"
+                            viewBinding.tvStatus.setOnClickListener {
+                                openWebLogin()
+                            }
+                        }
+
                         else -> {
                             viewBinding.tvStatus.isVisible = true
                             viewBinding.tvStatus.text =
@@ -94,6 +117,10 @@ class QrcodeLoginFragment : BaseMusicFragment() {
                 viewBinding.ivQrCode.setImageBitmap(qrCode)
             }
         }
+    }
+
+    private fun openWebLogin() {
+        webLoginLauncher.launch(Intent(requireContext(), WebLoginActivity::class.java))
     }
 
     private fun loadQrCode() {

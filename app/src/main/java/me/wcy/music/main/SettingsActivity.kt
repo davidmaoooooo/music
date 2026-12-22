@@ -191,9 +191,6 @@ class SettingsActivity : BaseMusicActivity() {
             preference.setOnPreferenceChangeListener { _, newValue ->
                 val value = newValue.toString()
                 preference.summary = getSoundQualitySummary(value)
-                if (preference.key == getString(R.string.setting_key_play_sound_quality)) {
-                    me.wcy.music.net.datasource.OnlineMusicUriFetcher.clearPrefetchedUrls()
-                }
                 true
             }
         }

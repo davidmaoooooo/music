@@ -41,6 +41,8 @@ import androidx.media3.datasource.UdpDataSource;
 
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -189,6 +191,15 @@ public final class MusicDataSource implements DataSource {
     private DataSource rawResourceDataSource;
     @Nullable
     private DataSource dataSource;
+    @Nullable
+    private File cacheTempFile;
+    @Nullable
+    private File cacheFinalFile;
+    @Nullable
+    private FileOutputStream cacheOutputStream;
+    private long cacheExpectedLength = -1;
+    private long cacheBytesRead = 0;
+    private boolean cacheEof = false;
 
     /**
      * Constructs a new instance, optionally configured to follow cross-protocol redirects.
@@ -328,7 +339,6 @@ public final class MusicDataSource implements DataSource {
                 );
                 throw new IOException(RESOLVED_URL_ERROR_MESSAGE);
             }
-            MusicCacheDownloader.INSTANCE.cacheAsync(dataSpec.uri, playUrl);
             dataSource = baseDataSource;
             Uri realUri = Uri.parse(playUrl);
             Map<String, String> headers = buildHeadersForResolvedUrl(realUri, dataSpec.httpRequestHeaders);
@@ -349,6 +359,7 @@ public final class MusicDataSource implements DataSource {
                     .build();
             try {
                 long result = dataSource.open(realDataSpec);
+                startSongCache(dataSpec, result);
                 ThirdPartySourceDebugLogger.INSTANCE.log(
                         "player_open_success",
                         mapOf(
@@ -379,7 +390,20 @@ public final class MusicDataSource implements DataSource {
     @UnstableApi
     @Override
     public int read(byte[] buffer, int offset, int length) throws IOException {
-        return Assertions.checkNotNull(dataSource).read(buffer, offset, length);
+        int read = Assertions.checkNotNull(dataSource).read(buffer, offset, length);
+        if (read > 0) {
+            cacheBytesRead += read;
+            if (cacheOutputStream != null) {
+                try {
+                    cacheOutputStream.write(buffer, offset, read);
+                } catch (IOException e) {
+                    resetSongCache();
+                }
+            }
+        } else if (read < 0) {
+            cacheEof = true;
+        }
+        return read;
     }
 
     @UnstableApi
@@ -402,9 +426,82 @@ public final class MusicDataSource implements DataSource {
             try {
                 dataSource.close();
             } finally {
+                finishSongCache();
                 dataSource = null;
             }
         }
+    }
+
+    /** 边播边缓存：避免后台再完整下载一遍造成双倍流量与耗电。 */
+    private void startSongCache(DataSpec dataSpec, long expectedLength) {
+        resetSongCache();
+        if (dataSpec.position != 0 || expectedLength == 0) return;
+        File temp = MusicCacheManager.INSTANCE.getSongTempFile(dataSpec.uri);
+        File target = MusicCacheManager.INSTANCE.getSongFinalFile(dataSpec.uri);
+        if (temp == null || target == null) return;
+        if (target.exists() && target.length() > 0) return;
+        try {
+            if (temp.exists()) {
+                temp.delete();
+            }
+            cacheOutputStream = new FileOutputStream(temp);
+            cacheTempFile = temp;
+            cacheFinalFile = target;
+            cacheExpectedLength = expectedLength;
+            cacheBytesRead = 0;
+            cacheEof = false;
+        } catch (IOException e) {
+            resetSongCache();
+        }
+    }
+
+    private void finishSongCache() {
+        boolean complete = cacheEof
+                || (cacheExpectedLength >= 0 && cacheBytesRead >= cacheExpectedLength);
+        if (cacheOutputStream != null) {
+            try {
+                cacheOutputStream.close();
+            } catch (IOException ignored) {
+            }
+            cacheOutputStream = null;
+        }
+        if (cacheTempFile != null) {
+            if (complete && cacheTempFile.length() > 0 && cacheFinalFile != null) {
+                if (cacheFinalFile.exists()) {
+                    cacheFinalFile.delete();
+                }
+                if (cacheTempFile.renameTo(cacheFinalFile)) {
+                    MusicCacheManager.INSTANCE.trimToLimit();
+                } else {
+                    cacheTempFile.delete();
+                }
+            } else {
+                cacheTempFile.delete();
+            }
+        }
+        cacheTempFile = null;
+        cacheFinalFile = null;
+        cacheExpectedLength = -1;
+        cacheBytesRead = 0;
+        cacheEof = false;
+    }
+
+    private void resetSongCache() {
+        if (cacheOutputStream != null) {
+            try {
+                cacheOutputStream.close();
+            } catch (IOException ignored) {
+            }
+            cacheOutputStream = null;
+        }
+        if (cacheTempFile != null && cacheTempFile.exists()) {
+            cacheTempFile.delete();
+        }
+        cacheTempFile = null;
+        cacheFinalFile = null;
+        cacheExpectedLength = -1;
+        cacheBytesRead = 0;
+        cacheEof = false;
     }
 
     private DataSource getUdpDataSource() {

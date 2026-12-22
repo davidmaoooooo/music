@@ -42,6 +42,7 @@ class MineViewModel @Inject constructor() : ViewModel() {
     lateinit var userService: UserService
 
     private var updateJob: Job? = null
+    private var lastRefreshAt = 0L
 
     init {
         viewModelScope.launch {
@@ -77,11 +78,15 @@ class MineViewModel @Inject constructor() : ViewModel() {
     fun updatePlaylist() {
         if (userService.isLogin()) {
             val uid = userService.profile.value?.userId ?: return
+            val now = System.currentTimeMillis()
+            if (now - lastRefreshAt < REFRESH_INTERVAL_MS) return
+            lastRefreshAt = now
             updatePlaylist(uid)
         }
     }
 
     private fun updatePlaylist(uid: Long) {
+        lastRefreshAt = System.currentTimeMillis()
         updateJob?.cancel()
         updateJob = viewModelScope.launch {
             val res = kotlin.runCatching {
@@ -117,7 +122,7 @@ class MineViewModel @Inject constructor() : ViewModel() {
         runCatching {
             MineApi.get().getRecentSongs(100)
         }.getOrNull()?.takeIf { it.code == 200 }?.let { result ->
-            val list = result.data.list.map { it.song }.filter { it.id > 0 }.distinctBy { it.id }
+            val list = result.data.list.map { it.song }.filter { it.id > 0 }.distinctBy { it.id }.take(100)
             MineRecordStore.recentSongs = list
             NetCache.userCache.putJson(CACHE_KEY_RECENT_SONGS, list)
         }
@@ -181,5 +186,6 @@ class MineViewModel @Inject constructor() : ViewModel() {
         private const val CACHE_KEY_RECENT_SONGS = "recent_songs"
         private const val CACHE_KEY_LISTENING_RANK = "listening_rank"
         private const val MIN_RECORD_FALLBACK_SIZE = 10
+        private const val REFRESH_INTERVAL_MS = 30_000L
     }
 }

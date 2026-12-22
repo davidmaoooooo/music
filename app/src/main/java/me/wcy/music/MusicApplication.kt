@@ -14,6 +14,7 @@ import me.wcy.music.common.DarkModeService
 import me.wcy.music.common.MusicFragmentContainerActivity
 import me.wcy.music.service.MusicService
 import me.wcy.music.service.PlayServiceModule
+import me.wcy.music.service.ScrobbleReporter
 import me.wcy.music.service.likesong.LikeSongProcessor
 import me.wcy.router.CRouter
 import me.wcy.router.RouterClient
@@ -61,6 +62,7 @@ class MusicApplication : Application() {
         initCRouter()
         darkModeService.init()
         likeSongProcessor.init()
+        ScrobbleReporter.flush()
 
         val sessionToken =
             SessionToken(this, ComponentName(this, MusicService::class.java))

@@ -1,55 +1,117 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:orientation="vertical"
+    android:orientation="horizontal"
     android:paddingHorizontal="16dp"
     android:paddingVertical="12dp">
 
+    <ImageView
+        android:id="@+id/ivAvatar"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="@drawable/bg_avatar_circle"
+        android:clipToOutline="true"
+        android:scaleType="centerCrop"
+        android:src="@drawable/ic_default_artist" />
+
     <LinearLayout
-        android:layout_width="match_parent"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:layout_marginStart="12dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tvUser"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:singleLine="true"
+                android:textColor="@color/common_text_h1_color"
+                android:textSize="14dp"
+                android:textStyle="bold"
+                tools:text="用户昵称" />
+
+            <TextView
+                android:id="@+id/tvHot"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_comment_hot"
+                android:paddingHorizontal="5dp"
+                android:paddingVertical="1dp"
+                android:text="热评"
+                android:textColor="@color/md_on_primary_container"
+                android:textSize="10dp"
+                android:visibility="gone" />
+        </LinearLayout>
 
         <TextView
-            android:id="@+id/tvUser"
-            android:layout_width="0dp"
+            android:id="@+id/tvContent"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:ellipsize="end"
-            android:singleLine="true"
+            android:layout_marginTop="4dp"
+            android:lineSpacingExtra="3dp"
             android:textColor="@color/common_text_h1_color"
             android:textSize="14dp"
-            android:textStyle="bold"
-            tools:text="用户昵称" />
+            tools:text="评论内容评论内容评论内容评论内容评论内容" />
 
         <TextView
-            android:id="@+id/tvLike"
-            android:layout_width="wrap_content"
+            android:id="@+id/tvReply"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_comment_reply"
+            android:ellipsize="end"
+            android:lineSpacingExtra="2dp"
+            android:maxLines="3"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="6dp"
             android:textColor="@color/common_text_h2_color"
             android:textSize="12dp"
-            tools:text="123赞" />
+            android:visibility="gone"
+            tools:text="回复 @某用户：回复内容" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tvTime"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:textColor="@color/common_text_h2_color"
+                android:textSize="12dp"
+                tools:text="12分钟前" />
+
+            <ImageView
+                android:id="@+id/ivLike"
+                android:layout_width="14dp"
+                android:layout_height="14dp"
+                android:src="@drawable/ic_favorite_selector"
+                app:tint="@color/common_text_h2_color" />
+
+            <TextView
+                android:id="@+id/tvLike"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:textColor="@color/common_text_h2_color"
+                android:textSize="12dp"
+                tools:text="123" />
+        </LinearLayout>
     </LinearLayout>
-
-    <TextView
-        android:id="@+id/tvContent"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:lineSpacingExtra="2dp"
-        android:textColor="@color/common_text_h1_color"
-        android:textSize="14dp"
-        tools:text="评论内容评论内容评论内容评论内容评论内容" />
-
-    <TextView
-        android:id="@+id/tvTime"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:textColor="@color/common_text_h2_color"
-        android:textSize="12dp"
-        tools:text="2026-05-05" />
 </LinearLayout>

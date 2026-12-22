@@ -22,9 +22,6 @@ import me.wcy.music.consts.RoutePath
 import me.wcy.music.databinding.ActivityMainBinding
 import me.wcy.music.databinding.NavigationHeaderBinding
 import me.wcy.music.databinding.TabItemBinding
-import me.wcy.music.listen.ListenTogetherDialog
-import me.wcy.music.listen.ListenTogetherManager
-import me.wcy.music.listen.ListenTogetherRole
 import me.wcy.music.service.MusicService
 import me.wcy.music.service.PlayServiceModule
 import me.wcy.music.service.PlayServiceModule.playerController
@@ -83,7 +80,6 @@ class MainActivity : BaseMusicActivity() {
         }
 
         initDrawer()
-        ListenTogetherManager.bind(application.playerController())
         parseIntent()
     }
 
@@ -96,7 +92,6 @@ class MainActivity : BaseMusicActivity() {
     override fun onResume() {
         super.onResume()
         if (initialized) {
-            updateListenTogetherDrawerEntry()
             updateSourceManageDrawerEntry()
         }
     }
@@ -109,39 +104,13 @@ class MainActivity : BaseMusicActivity() {
         )
         viewBinding.navigationView.addHeaderView(navigationHeaderBinding.root)
         viewBinding.navigationView.setNavigationItemSelectedListener(onMenuSelectListener)
-        updateListenTogetherDrawerEntry()
         updateSourceManageDrawerEntry()
-        navigationHeaderBinding.tvListenTogetherExit.setOnClickListener {
-            ListenTogetherManager.leave()
-        }
         lifecycleScope.launch {
-            userService.profile.collectLatest { profile -> 
+            userService.profile.collectLatest { profile ->
                 val menuLogout = viewBinding.navigationView.menu.findItem(R.id.action_logout)
                 menuLogout.isVisible = profile != null
             }
         }
-        lifecycleScope.launch {
-            ListenTogetherManager.state.collectLatest { state ->
-                val active = ConfigPreferences.listenTogetherEnabled && state.roomCode.isNotEmpty()
-                navigationHeaderBinding.listenTogetherStatusCard.isVisible = active
-                navigationHeaderBinding.tvListenTogetherStatus.text = if (active) {
-                    val peer = state.peerName.ifEmpty { "等待对方" }
-                    val song = state.currentTitle.ifEmpty { "暂无歌曲" }
-                    val accepted = if (state.serverAccepted) "服务器已接受" else "等待服务器确认"
-                    val latency = if (state.latencyMs >= 0) "延迟 ${state.latencyMs}ms" else "延迟检测中"
-                    val role = if (state.role == ListenTogetherRole.Owner) " · 房主" else ""
-                    "房间 ${state.roomCode}$role\n$accepted · $latency\n对方：$peer\n正在播放：$song"
-                } else {
-                    ""
-                }
-                navigationHeaderBinding.tvListenTogetherExit.isVisible = active
-            }
-        }
-    }
-
-    private fun updateListenTogetherDrawerEntry() {
-        viewBinding.navigationView.menu.findItem(R.id.action_listen_together)?.isVisible =
-            ConfigPreferences.listenTogetherEnabled
     }
 
     private fun updateSourceManageDrawerEntry() {
@@ -175,11 +144,6 @@ class MainActivity : BaseMusicActivity() {
             when (item.itemId) {
                 R.id.action_local_music -> {
                     CRouter.with(this@MainActivity).url(RoutePath.LOCAL_SONG).start()
-                    return true
-                }
-
-                R.id.action_listen_together -> {
-                    ListenTogetherDialog(this@MainActivity).show()
                     return true
                 }
 

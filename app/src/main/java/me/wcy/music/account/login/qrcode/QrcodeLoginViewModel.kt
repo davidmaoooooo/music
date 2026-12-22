@@ -41,7 +41,10 @@ class QrcodeLoginViewModel @Inject constructor(
                 AccountApi.get().getQrCodeKey()
             }
             if (getKeyRes.isSuccessWithData().not()) {
-                _loginStatus.value = LoginResultData(-1)
+                _loginStatus.value = LoginResultData(
+                    getKeyRes.code,
+                    getKeyRes.msg.orEmpty().ifEmpty { "获取二维码失败" }
+                )
                 return@launch
             }
             val keyData = getKeyRes.getDataOrThrow()
@@ -50,7 +53,10 @@ class QrcodeLoginViewModel @Inject constructor(
                 AccountApi.get().getLoginQrCode(qrCodeKey)
             }
             if (getQrCodeRes.isSuccessWithData().not()) {
-                _loginStatus.value = LoginResultData(-1)
+                _loginStatus.value = LoginResultData(
+                    getQrCodeRes.code,
+                    getQrCodeRes.msg.orEmpty().ifEmpty { "生成二维码失败" }
+                )
                 return@launch
             }
             val qrCodeData = getQrCodeRes.getDataOrThrow()
@@ -64,7 +70,7 @@ class QrcodeLoginViewModel @Inject constructor(
                     if (status.code == LoginResultData.STATUS_NOT_SCAN
                         || status.code == LoginResultData.STATUS_SCANNING
                     ) {
-                        delay(3000)
+                        delay(2000)
                     } else {
                         return@launch
                     }

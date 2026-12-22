@@ -7,17 +7,16 @@ import java.io.File
 
 object MusicCacheManager {
     private val cacheDir: File
-        get() = File(FilePath.httpCache)
+        get() = File(FilePath.songCache)
 
     fun isMusicCacheAllowed(): Boolean {
-        val limitBytes = getLimitBytes()
-        if (limitBytes <= 0L) return false
-        return getCacheSizeBytes() < limitBytes
+        return getLimitBytes() > 0L
     }
 
     fun clear() {
-        cacheDir.deleteRecursively()
+        runCatching { cacheDir.deleteRecursively() }
         cacheDir.mkdirs()
+        runCatching { HttpClient.okHttpClient.cache?.evictAll() }
     }
 
     fun getCachedSongFile(uri: Uri): File? {
@@ -37,8 +36,7 @@ object MusicCacheManager {
     fun getSongTempFile(songId: String?): File? {
         val id = songId ?: return null
         if (!isMusicCacheAllowed()) return null
-        val dir = songCacheDir()
-        return File(dir, "$id.audio.tmp")
+        return File(songCacheDir(), "$id.audio.tmp")
     }
 
     fun getSongFinalFile(uri: Uri): File? {
@@ -51,7 +49,7 @@ object MusicCacheManager {
     }
 
     fun getCacheSizeBytes(): Long {
-        return cacheDir.size()
+        return songCacheDir().size()
     }
 
     fun getLimitBytes(): Long {
@@ -66,6 +64,25 @@ object MusicCacheManager {
         return String.format("%.1f MB", mb)
     }
 
+    /** 缓存写入完成后按 LRU 淘汰最旧文件，避免缓存上限被永久占满。 */
+    fun trimToLimit() {
+        val limit = getLimitBytes()
+        if (limit <= 0L) return
+        val dir = songCacheDir()
+        val files = dir.listFiles()?.filter { it.isFile && it.name.endsWith(".audio") } ?: return
+        var total = files.sumOf { it.length() }
+        if (total <= limit) return
+        var remaining = files.size
+        files.sortedBy { it.lastModified() }.forEach { file ->
+            if (total <= limit || remaining <= 1) return
+            val length = file.length()
+            if (file.delete()) {
+                total -= length
+                remaining--
+            }
+        }
+    }
+
     private fun File.size(): Long {
         if (!exists()) return 0L
         if (isFile) return length()
@@ -73,7 +90,7 @@ object MusicCacheManager {
     }
 
     private fun songCacheDir(): File {
-        return File(cacheDir, "songs").apply { mkdirs() }
+        return cacheDir.apply { mkdirs() }
     }
 
     private fun getSongId(uri: Uri): String? {

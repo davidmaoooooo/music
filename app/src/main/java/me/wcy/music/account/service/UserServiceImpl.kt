@@ -9,6 +9,7 @@ import me.wcy.music.account.AccountPreference
 import me.wcy.music.account.bean.ProfileData
 import me.wcy.music.consts.RoutePath
 import me.wcy.music.net.NetCache
+import me.wcy.music.service.ScrobbleReporter
 import me.wcy.router.CRouter
 import top.wangchenyan.common.ext.showConfirmDialog
 import top.wangchenyan.common.ext.toUnMutable
@@ -37,7 +38,7 @@ class UserServiceImpl @Inject constructor() : UserService {
     }
 
     override suspend fun login(cookie: String): CommonResult<ProfileData> {
-        AccountPreference.cookie = cookie
+        AccountPreference.cookie = cookie.trim()
         val res = kotlin.runCatching {
             AccountApi.get().getLoginStatus()
         }
@@ -50,6 +51,7 @@ class UserServiceImpl @Inject constructor() : UserService {
                 val profileData = loginStatusData.data.profile
                 _profile.value = profileData
                 AccountPreference.profile = profileData
+                ScrobbleReporter.flush()
                 CommonResult.success(profileData)
             } else {
                 AccountPreference.cookie = ""
@@ -65,6 +67,7 @@ class UserServiceImpl @Inject constructor() : UserService {
         withContext(Dispatchers.IO) {
             AccountPreference.clear()
             NetCache.userCache.clear()
+            ScrobbleReporter.clear()
         }
         _profile.value = null
     }
