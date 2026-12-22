@@ -1,6 +1,6 @@
 package me.wcy.music.service
 
-import com.blankj.utilcode.util.GsonUtils
+import top.wangchenyan.common.utils.GsonUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob

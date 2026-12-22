@@ -76,7 +76,7 @@ class PlayBar @JvmOverloads constructor(
 
     private fun initData(lifecycleOwner: LifecycleOwner) {
         lifecycleOwner.lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 try {
                     coroutineScope {
                         launch {
