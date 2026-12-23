@@ -1,13 +1,16 @@
 package me.wcy.music.account.login.web
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -32,6 +35,8 @@ class WebLoginActivity : BaseMusicActivity() {
     private lateinit var binding: ActivityWebLoginBinding
     private val handler = Handler(Looper.getMainLooper())
     private var finishedLogin = false
+    private var loginAttempts = 0
+    private var webViewReady = false
 
     @Inject
     lateinit var userService: UserService
@@ -39,6 +44,10 @@ class WebLoginActivity : BaseMusicActivity() {
     private val cookieWatch = object : Runnable {
         override fun run() {
             if (finishedLogin || isFinishing || isDestroyed) return
+            if (!webViewReady) {
+                handler.postDelayed(this, COOKIE_POLL_INTERVAL_MS)
+                return
+            }
             val cookie = readCookie()
             if (extractCookie(cookie, "MUSIC_U").isNotEmpty()) {
                 finishedLogin = true
@@ -49,7 +58,14 @@ class WebLoginActivity : BaseMusicActivity() {
                         setResult(RESULT_OK)
                         finish()
                     } else {
-                        toast(res.msg.orEmpty().ifEmpty { "登录校验失败，请返回重试" })
+                        loginAttempts++
+                        if (loginAttempts < MAX_LOGIN_ATTEMPTS) {
+                            finishedLogin = false
+                            toast("登录校验失败，正在重试…")
+                            handler.postDelayed(cookieWatch, LOGIN_RETRY_DELAY_MS)
+                        } else {
+                            toast(res.msg.orEmpty().ifEmpty { "登录校验失败，请返回重试" })
+                        }
                     }
                 }
             } else {
@@ -61,18 +77,30 @@ class WebLoginActivity : BaseMusicActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        binding = ActivityWebLoginBinding.inflate(layoutInflater)
-        setContentView(binding.root)
-        binding.titleLayout.setTitleText("网页登录")
+        try {
+            binding = ActivityWebLoginBinding.inflate(layoutInflater)
+            setContentView(binding.root)
+            binding.titleLayout.setTitleText("网页登录")
+            setupWebView()
+        } catch (t: Throwable) {
+            webViewReady = false
+            toast("无法启动 WebView：${t.message ?: t.javaClass.simpleName}")
+            openExternalLogin()
+            finish()
+        }
+    }
 
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun setupWebView() {
         val webView = binding.webView
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             allowFileAccess = false
             allowContentAccess = false
-            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            // 使用设备默认（移动）UA，官方才会给出移动端授权页
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            // 与已实测可用的移动端 WebView UA 保持一致，避免服务端返回异常页面
+            userAgentString = MOBILE_UA
         }
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
@@ -89,11 +117,24 @@ class WebLoginActivity : BaseMusicActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 binding.progressBar.isVisible = false
+                webViewReady = true
                 view?.evaluateJavascript(
                     "(function(){var css='#g_player,.g-player,#g_footer,.m-footer,.f-faq{display:none!important;}';" +
                         "var s=document.createElement('style');s.textContent=css;document.head&&document.head.appendChild(s);})();",
                     null
                 )
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    binding.progressBar.isVisible = false
+                    toast("网页加载失败：${error?.description ?: "网络错误"}")
+                }
             }
         }
         webView.webChromeClient = object : WebChromeClient() {
@@ -104,8 +145,15 @@ class WebLoginActivity : BaseMusicActivity() {
         webView.loadUrl("https://music.163.com/login")
     }
 
+    private fun openExternalLogin() {
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://music.163.com/login")))
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        if (!::binding.isInitialized) return
         handler.removeCallbacks(cookieWatch)
         handler.postDelayed(cookieWatch, COOKIE_POLL_INTERVAL_MS)
     }
@@ -117,11 +165,13 @@ class WebLoginActivity : BaseMusicActivity() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
-        binding.webView.apply {
-            stopLoading()
-            webViewClient = WebViewClient()
-            loadUrl("about:blank")
-            destroy()
+        if (::binding.isInitialized) {
+            binding.webView.apply {
+                stopLoading()
+                webViewClient = WebViewClient()
+                loadUrl("about:blank")
+                destroy()
+            }
         }
         super.onDestroy()
     }
@@ -147,5 +197,9 @@ class WebLoginActivity : BaseMusicActivity() {
 
     companion object {
         private const val COOKIE_POLL_INTERVAL_MS = 800L
+        private const val LOGIN_RETRY_DELAY_MS = 1200L
+        private const val MAX_LOGIN_ATTEMPTS = 3
+        private const val MOBILE_UA =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 7 Build/AP2A.240905.003; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/124.0.6367.82 Mobile Safari/537.36"
     }
 }

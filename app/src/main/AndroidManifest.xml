@@ -69,6 +69,9 @@
             android:label="调试设置" />
         <activity
             android:name=".account.login.web.WebLoginActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize"
             android:label="网页登录" />
         <activity
             android:name=".source.ThirdPartySourceActivity"

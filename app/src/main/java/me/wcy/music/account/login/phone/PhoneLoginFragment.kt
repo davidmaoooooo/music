@@ -3,7 +3,9 @@ package me.wcy.music.account.login.phone
 import android.app.Activity
 import android.content.Intent
 import android.view.View
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.lifecycleScope
@@ -18,6 +20,7 @@ import me.wcy.music.consts.RoutePath
 import me.wcy.music.databinding.FragmentPhoneLoginBinding
 import me.wcy.router.annotation.Route
 import top.wangchenyan.common.ext.showConfirmDialog
+import top.wangchenyan.common.ext.toast
 import top.wangchenyan.common.ext.viewBindings
 import top.wangchenyan.common.utils.ToastUtils
 import javax.inject.Inject
@@ -34,21 +37,13 @@ class PhoneLoginFragment : BaseMusicFragment() {
     @Inject
     lateinit var userService: UserService
 
-    private val webLoginLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            setResultAndFinish()
-        }
-    }
-
     override fun getRootView(): View {
         return viewBinding.root
     }
 
     override fun onLazyCreate() {
         super.onLazyCreate()
-
+        applyBottomInset()
         initView()
         initDataObserver()
     }
@@ -144,8 +139,31 @@ class PhoneLoginFragment : BaseMusicFragment() {
         }
     }
 
+    private fun applyBottomInset() {
+        ViewCompat.setOnApplyWindowInsetsListener(viewBinding.root) { view, insets ->
+            val bottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+            view.updatePadding(bottom = bottom)
+            insets
+        }
+        ViewCompat.requestApplyInsets(viewBinding.root)
+    }
+
     private fun openWebLogin() {
-        webLoginLauncher.launch(Intent(requireContext(), WebLoginActivity::class.java))
+        runCatching {
+            startActivityForResult(
+                Intent(requireContext(), WebLoginActivity::class.java),
+                REQUEST_WEB_LOGIN
+            )
+        }.onFailure {
+            toast("无法打开网页登录：${it.message ?: it.javaClass.simpleName}")
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_WEB_LOGIN && resultCode == Activity.RESULT_OK) {
+            setResultAndFinish()
+        }
     }
 
     private fun initDataObserver() {
@@ -160,5 +178,9 @@ class PhoneLoginFragment : BaseMusicFragment() {
                 }
             }
         }
+    }
+
+    companion object {
+        private const val REQUEST_WEB_LOGIN = 3001
     }
 }
