@@ -41,7 +41,7 @@ class WebLoginActivity : BaseMusicActivity() {
     @Inject
     lateinit var userService: UserService
 
-    private val cookieWatch = object : Runnable {
+    private val cookieWatch: Runnable = object : Runnable {
         override fun run() {
             if (finishedLogin || isFinishing || isDestroyed) return
             if (!webViewReady) {
